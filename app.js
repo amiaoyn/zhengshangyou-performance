@@ -513,6 +513,13 @@ function cleanDateTime(value) {
   return Number.isNaN(parsed.getTime()) ? null : parsed.toISOString();
 }
 
+async function filterIgnoredAuditIssues(issues) {
+  if (!issues || !issues.length) return issues || [];
+  const { data, error } = await supabaseClient.from('audit_issue_exceptions').select('issue_type,title');
+  if (error) return issues;
+  const ignore = new Set((data || []).map(item => `${item.issue_type}||${item.title}`));
+  return issues.filter(item => !ignore.has(`${item.issue_type}||${item.title}`));
+}
 function parseProjectWorkbook(workbook, fileName) {
   const mainSheet = workbook.Sheets['剧目信息表'];
   if (!mainSheet) throw new Error('未找到“剧目信息表”工作表');
@@ -668,6 +675,7 @@ async function importProjectInfoFile(file) {
     }
   });
 
+  parsed.auditIssues = await filterIgnoredAuditIssues(parsed.auditIssues);
   const storagePath = await uploadSourceFile(file);
   const { data: batch, error: batchError } = await supabaseClient
     .from('import_batches')
@@ -981,6 +989,9 @@ async function importCopyrightFile(file) {
   })).filter(item => item.contract_id).map(({ _sheet, _row, ...item }) => item);
   await supabaseClient.from('copyright_monthly_settlements').delete().eq('source_file', file.name);
   await upsertInChunks('copyright_monthly_settlements', settlementRows, 'contract_id,payroll_month');
+  const keptAuditRows = await filterIgnoredAuditIssues(auditRows);
+  auditRows.length = 0;
+  auditRows.push(...keptAuditRows);
   await supabaseClient.from('audit_issues').delete().eq('source_file', file.name);
   if (auditRows.length) {
     const { error } = await supabaseClient.from('audit_issues').insert(auditRows);
