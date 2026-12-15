@@ -520,6 +520,23 @@ async function filterIgnoredAuditIssues(issues) {
   const ignore = new Set((data || []).map(item => `${item.issue_type}||${item.title}`));
   return issues.filter(item => !ignore.has(`${item.issue_type}||${item.title}`));
 }
+function normalizeTitleKey(value) { return String(value || '').replace(/\s+/g, '').trim(); }
+async function buildProjectLookup(projects) {
+  const map = new Map();
+  (projects || []).forEach(item => { if (item.title) { map.set(item.title, item); map.set(normalizeTitleKey(item.title), item); } });
+  try {
+    const { data } = await supabaseClient.from('project_title_aliases').select('bill_title,project_title');
+    (data || []).forEach(alias => {
+      const target = (projects || []).find(item => item.title === alias.project_title);
+      if (target) { map.set(alias.bill_title, target); map.set(normalizeTitleKey(alias.bill_title), target); }
+    });
+  } catch (e) { /* 表不存在时忽略 */ }
+  return map;
+}
+function lookupProject(map, title) {
+  if (!map) return null;
+  return map.get(String(title || '').trim()) || map.get(normalizeTitleKey(title)) || null;
+}
 function parseProjectWorkbook(workbook, fileName) {
   const mainSheet = workbook.Sheets['剧目信息表'];
   if (!mainSheet) throw new Error('未找到“剧目信息表”工作表');
@@ -763,11 +780,11 @@ async function importMonthlyBillFile(file, type) {
   const billMonth = normalizeFlexibleMonth(first?.['结算月份']) || normalizeFlexibleMonth(file.name);
   if (!billMonth) throw new Error('未识别账单账期');
   const projects = await fetchAllRows('projects', 'id,title,department,content_type,length_type,audience,setting,orientation,copyright_party', { pageSize: 1000 });
-  const projectMap = new Map(projects.map(item => [item.title, item]));
+  const projectMap = await buildProjectLookup(projects);
   const isPlaceholder = value => { const t = cleanText(value); return !t || ['—','–','-','/','无','未匹配','null'].includes(t); };
   const pickValue = (value, fallback) => isPlaceholder(value) ? (cleanText(fallback) || null) : cleanText(value);
   const common = row => {
-    const project = projectMap.get(cleanText(row['作品名称']));
+    const project = lookupProject(projectMap, cleanText(row['作品名称']));
     return {
       project_id: project?.id || null,
       department: pickValue(row['制作组'], project?.department),
@@ -858,12 +875,12 @@ function normalizeFlexibleMonth(value) {
 async function importSmallChannelFile(file) {
   const rows = await readRowsFromFile(file);
   const projects = await fetchAllRows('projects', 'id,title,department', { pageSize: 1000 });
-  const projectMap = new Map(projects.map(item => [item.title, item]));
+  const projectMap = await buildProjectLookup(projects);
   const records = rows.map((row, index) => {
     const title = cleanText(row['抖音上线剧名']);
     const billMonth = normalizeFlexibleMonth(row['账期']);
     if (!title || !billMonth) return null;
-    const project = projectMap.get(title);
+    const project = lookupProject(projectMap, title);
     return {
       project_id: project?.id || null,
       department: project?.department || null,
@@ -916,7 +933,7 @@ async function importCopyrightFile(file) {
   const buffer = await file.arrayBuffer();
   const workbook = XLSX.read(buffer, { type: 'array', cellDates: true });
   const projects = await fetchAllRows('projects', 'id,title,department', { pageSize: 1000 });
-  const projectMap = new Map(projects.map(item => [item.title, item]));
+  const projectMap = await buildProjectLookup(projects);
   const contracts = [];
   const settlements = [];
   const auditRows = [];
@@ -926,7 +943,7 @@ async function importCopyrightFile(file) {
     rows.forEach((row, index) => {
       const projectTitle = cleanText(row['对应短剧名称']) || cleanText(row['小说名']);
       if (!projectTitle) return;
-      const project = projectMap.get(projectTitle);
+      const project = lookupProject(projectMap, projectTitle);
       const sourceRow = index + 2;
       contracts.push({
         project_id: project?.id || null,
