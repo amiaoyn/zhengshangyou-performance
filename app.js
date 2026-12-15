@@ -224,7 +224,21 @@ function cleanText(value) {
   return value === null || value === undefined ? '' : String(value).trim();
 }
 
+function toRatio(value) {
+  if (value === '' || value === null || value === undefined) return null;
+  if (typeof value === 'number') return Number.isFinite(value) ? value : null;
+  const text = String(value).trim();
+  const pct = text.match(/^(-?[\d.]+)\s*%$/);
+  if (pct) return Number(pct[1]) / 100;
+  const num = Number(text.replace(/,/g, ''));
+  return Number.isFinite(num) ? num : null;
+}
+function excelSerialDate(value) {
+  const d = new Date(Date.UTC(1899, 11, 30) + Math.round(value) * 86400000);
+  return `${d.getUTCFullYear()}-${String(d.getUTCMonth()+1).padStart(2,'0')}-${String(d.getUTCDate()).padStart(2,'0')}`;
+}
 function cleanDate(value) {
+  if (typeof value === 'number' && Number.isFinite(value)) return excelSerialDate(value);
   if (!value) return null;
   if (value instanceof Date && !Number.isNaN(value.getTime())) {
     return value.toISOString().slice(0, 10);
@@ -490,6 +504,7 @@ async function importRosterFile(file) {
 
 function cleanDateTime(value) {
   if (!value) return null;
+  if (typeof value === 'number' && Number.isFinite(value)) return new Date(Date.UTC(1899, 11, 30) + Math.round(value) * 86400000).toISOString();
   if (value instanceof Date && !Number.isNaN(value.getTime())) return value.toISOString();
   const text = cleanText(value);
   if (!text || text.includes('未发')) return null;
@@ -501,7 +516,7 @@ function cleanDateTime(value) {
 function parseProjectWorkbook(workbook, fileName) {
   const mainSheet = workbook.Sheets['剧目信息表'];
   if (!mainSheet) throw new Error('未找到“剧目信息表”工作表');
-  const mainRows = XLSX.utils.sheet_to_json(mainSheet, { defval: '', raw: false });
+  const mainRows = XLSX.utils.sheet_to_json(mainSheet, { defval: '', raw: true });
   const projects = [];
   const projectTitles = new Set();
   const auditIssues = [];
@@ -562,21 +577,21 @@ function parseProjectWorkbook(workbook, fileName) {
   writerSheets.forEach(sheetConfig => {
     const sheet = workbook.Sheets[sheetConfig.name];
     if (!sheet) return;
-    const rows = XLSX.utils.sheet_to_json(sheet, { defval: '', raw: false });
+    const rows = XLSX.utils.sheet_to_json(sheet, { defval: '', raw: true });
     rows.forEach(row => {
       const title = cleanText(row['作品名称']);
       const writer = cleanText(row['编剧']);
       if (!title || !writer) return;
-      const ratio = Number(row[sheetConfig.ratioColumn]);
+      const ratio = toRatio(row[sheetConfig.ratioColumn]);
       writerAllocations.push({
         _title: title,
         department: '编剧部',
         writer_group: cleanText(row['编剧小组']) || '部门直属',
         writer_leader_name: cleanText(row['编剧组长']) || null,
         writer_name: writer,
-        writer_ratio: Number.isFinite(ratio) ? ratio : 0,
+        writer_ratio: ratio === null ? 0 : ratio,
         mentor_name: cleanText(row['带教']) || null,
-        mentor_ratio: row['带教比例'] === '' || row['带教比例'] === null ? null : Number(row['带教比例']),
+        mentor_ratio: toRatio(row['带教比例']),
         source_sheet: sheetConfig.name,
         source_file: fileName,
         raw_data: row,
@@ -603,14 +618,6 @@ function parseProjectWorkbook(workbook, fileName) {
       });
     }
   });
-
-  if (collaborationCount) {
-    auditIssues.push({
-      issue_type: '多人合作制作待补录', severity: 'info', title: '多人合作剧目',
-      detail: `共有 ${collaborationCount} 个剧目的制作工号标记为“多人合作”，等待多人合作表补充制作人员及比例。`,
-      source_file: fileName, status: '待核对', raw_data: { collaborationCount }
-    });
-  }
 
   return {
     projects,
@@ -907,7 +914,7 @@ async function importCopyrightFile(file) {
   const auditRows = [];
   for (const sheetName of workbook.SheetNames) {
     const sheet = workbook.Sheets[sheetName];
-    const rows = XLSX.utils.sheet_to_json(sheet, { defval: '', raw: false });
+    const rows = XLSX.utils.sheet_to_json(sheet, { defval: '', raw: true });
     rows.forEach((row, index) => {
       const projectTitle = cleanText(row['对应短剧名称']) || cleanText(row['小说名']);
       if (!projectTitle) return;
@@ -923,7 +930,7 @@ async function importCopyrightFile(file) {
         contract_type: cleanText(row['合同类型']) || null,
         settlement_method: cleanText(row['结算方式']) || null,
         one_time_license_fee: billNumber(row['一次性授权费']),
-        royalty_rate: row['分成比例'] === '' ? null : billNumber(row['分成比例']),
+        royalty_rate: toRatio(row['分成比例']),
         department: cleanText(row['分组']) || project?.department || null,
         novel_title: cleanText(row['小说名']) || null,
         project_title: projectTitle,
