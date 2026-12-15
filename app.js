@@ -1744,15 +1744,29 @@ async function renderPerformanceData(root, kind, token = state.renderToken) {
   const leaderKeys = new Set(allRows.filter(row => row.category === leaderCategory).map(row => `${row.employee_name}||${row.payroll_month}`));
   const rows = allRows.filter(row => !leaderKeys.has(`${row.employee_name}||${row.payroll_month}`));
   const categories = isProduction ? ['制作个人','制作带教扣款','制作带教收入'] : ['编剧个人','编剧带教'];
+  const baseCategories = isProduction ? ['制作个人'] : ['编剧个人'];
+  const mentorCategories = isProduction ? ['制作带教收入','制作带教扣款'] : ['编剧带教'];
   const incentiveMap = buildIncentiveMap(incentives);
-  const summary = categorySummary(rows, categories).map(row => { const performance_amount=Number(row.total||0); const incentive_amount=incentiveMap.get(`${row.employee_no || row.employee_name}||${row.payroll_month}`)||0; return {...row,subgroup:subgroupFor(row),performance_amount,incentive_amount,total:performance_amount+incentive_amount}; });
+  const rowKey = row => `${row.employee_no || row.employee_name}||${row.payroll_month}`;
+  const baseSummary = categorySummary(rows, baseCategories);
+  const mentorSummary = categorySummary(rows, mentorCategories);
+  const mentorMap = new Map(mentorSummary.map(row => [rowKey(row), Number(row.total||0)]));
+  const summaryMap = new Map();
+  baseSummary.forEach(row => summaryMap.set(rowKey(row), {...row}));
+  mentorSummary.forEach(row => { const k=rowKey(row); if (!summaryMap.has(k)) summaryMap.set(k, {...row, total:0}); });
+  const summary = [...summaryMap.entries()].map(([k, row]) => {
+    const performance_amount = Number(row.total||0);
+    const mentor_amount = mentorMap.get(k) || 0;
+    const incentive_amount = incentiveMap.get(k) || 0;
+    return {...row, subgroup:subgroupFor(row), performance_amount, mentor_amount, incentive_amount, total: performance_amount + mentor_amount + incentive_amount};
+  }).sort((a,b)=>String(b.payroll_month).localeCompare(String(a.payroll_month))||b.total-a.total);
   const incentiveCategories = isProduction ? ['制作个人','制作带教扣款','制作带教收入','制作组长'] : ['编剧个人','编剧带教','编剧组长'];
   const incentiveRows = categorySummary(allRows, incentiveCategories).map(row => ({...row,subgroup:subgroupFor(row),incentive_amount:incentiveMap.get(`${row.employee_no || row.employee_name}||${row.payroll_month}`)||0}));
   const detail = rows.filter(row => categories.includes(row.category)).sort((a,b)=>b.amount-a.amount);
   root.innerHTML = `<section class="hero"><div><span class="eyebrow-tag">全部账期 · 已计算</span><h3>${isProduction?'制作绩效':'编剧绩效'}</h3><p>数据来自 Supabase 月度绩效结果表。</p></div><div class="hero-actions"><button class="primary" data-export-performance>导出员工绩效汇总</button></div></section>
 
   <section class="panel"><div class="panel-head"><div><h3>员工绩效汇总</h3><p>${isProduction?'制作个人及制作带教':'编剧个人及编剧带教'}</p></div></div>${baseTable([
-    {key:'payroll_month',label:'账期',render:r=>formatMonthCn(r.payroll_month)},{key:'employee_no',label:'工号'},{key:'employee_name',label:'姓名',render:r=>`<button class="link-button" data-employee-detail="${escapeHtml(r.employee_name)}" data-payroll-month="${escapeHtml(r.payroll_month)}">${employeeNameHtml(r.employee_name,statusMap)}</button>`},{key:'department',label:'分管部门'},{key:'subgroup',label:'下属小组'},{key:'performance_amount',label:'绩效分成',render:r=>formatMoney(r.performance_amount)},{key:'incentive_amount',label:'激励发放',render:r=>formatMoney(r.incentive_amount)},{key:'total',label:'总计',render:r=>formatMoney(r.total)}
+    {key:'payroll_month',label:'账期',render:r=>formatMonthCn(r.payroll_month)},{key:'employee_no',label:'工号'},{key:'employee_name',label:'姓名',render:r=>`<button class="link-button" data-employee-detail="${escapeHtml(r.employee_name)}" data-payroll-month="${escapeHtml(r.payroll_month)}">${employeeNameHtml(r.employee_name,statusMap)}</button>`},{key:'department',label:'分管部门'},{key:'subgroup',label:'下属小组'},{key:'performance_amount',label:'绩效分成',render:r=>formatMoney(r.performance_amount)},{key:'mentor_amount',label:'带教收入',render:r=>formatMoney(r.mentor_amount)},{key:'incentive_amount',label:'激励发放',render:r=>formatMoney(r.incentive_amount)},{key:'total',label:'总计',render:r=>formatMoney(r.total)}
   ], summary, {tableId:isProduction?'productionPeopleSummary':'writerPeopleSummary'})}</section>
   <section class="panel"><div class="panel-head"><div><h3>激励发放</h3><p>默认0，手工录入后计入员工绩效汇总</p></div></div>${baseTable([
     {key:'payroll_month',label:'账期',render:r=>formatMonthCn(r.payroll_month)},{key:'employee_no',label:'工号'},{key:'employee_name',label:'姓名'},{key:'department',label:'分管部门'},{key:'subgroup',label:'下属小组'},
@@ -1769,7 +1783,7 @@ async function renderPerformanceData(root, kind, token = state.renderToken) {
     const panel = root.querySelector(`[data-table-id="${tableId}"]`);
     const exportRows = panel._matchedRows || [...panel.querySelectorAll('.filterable-row:not(.hidden)')].map(tr => JSON.parse(decodeURIComponent(tr.dataset.row)));
     const rows = exportRows.map(item => ({
-      '账期': formatMonthCn(item.payroll_month), '工号': item.employee_no || '', '姓名': item.employee_name || '', '部门': item.department || '', '绩效分成': item.performance_amount, '激励发放': item.incentive_amount, '总计': item.total
+      '账期': formatMonthCn(item.payroll_month), '工号': item.employee_no || '', '姓名': item.employee_name || '', '部门': item.department || '', '绩效分成': item.performance_amount, '带教收入': item.mentor_amount, '激励发放': item.incentive_amount, '总计': item.total
     }));
     if (!rows.length) return toast('当前筛选没有可导出的数据');
     const workbook = XLSX.utils.book_new();
