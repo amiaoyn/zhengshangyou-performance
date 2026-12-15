@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>绩效数据管理系统</title>
+  <link rel="stylesheet" href="styles.css?v=20261212v57" />
+</head>
+<body>
+  <section id="loginView" class="login-view">
+    <div class="login-glow login-glow-a"></div>
+    <div class="login-glow login-glow-b"></div>
+    <div class="login-card">
+      <div class="brand-mark">绩</div>
+      <span class="eyebrow">PERFORMANCE WORKSPACE</span>
+      <h1>绩效数据管理系统</h1>
+      <p class="login-sub">公司收益 · 员工绩效 · 数据核对</p>
+
+      <div class="auth-tabs" role="tablist">
+        <button class="active" type="button" data-auth-tab="login">登录</button>
+        <button type="button" data-auth-tab="register">注册</button>
+      </div>
+
+      <form id="authForm" autocomplete="off">
+        <label>
+          <span>账号</span>
+          <input id="username" name="username" placeholder="请输入账号" autocomplete="username" required />
+        </label>
+        <label>
+          <span>密码</span>
+          <input id="password" name="password" type="password" placeholder="请输入密码" autocomplete="current-password" required />
+        </label>
+        <div id="registerFields" class="register-fields hidden">
+          <label>
+            <span>显示名称</span>
+            <input id="displayName" placeholder="例如：内容一部管理员" />
+          </label>
+          <label>
+            <span>所属部门</span>
+            <select id="registerDepartment">
+              <option>内容一部</option>
+              <option>内容二部</option>
+              <option>内容三部</option>
+              <option>编剧部</option>
+            </select>
+          </label>
+        </div>
+        <button class="primary wide" type="submit" id="authSubmit">进入系统</button>
+      </form>
+
+      <div class="demo-accounts">
+        <div><span class="demo-dot"></span><b>Supabase 已连接</b></div>
+        <p>未注册账号请先切换“注册”，或由总管理员在 Supabase 中创建。</p>
+      </div>
+    </div>
+  </section>
+
+  <div id="appView" class="app-view hidden">
+    <aside class="sidebar">
+      <div class="side-brand">
+        <span class="brand-mark small">绩</span>
+        <div><b>绩效系统</b><small>PERFORMANCE</small></div>
+      </div>
+      <nav id="nav" aria-label="主导航"></nav>
+      <div class="side-note"><span class="dot"></span><span>数据管理系统<br>公司收益与绩效核算</span></div>
+    </aside>
+
+    <main class="main">
+      <header class="topbar">
+        <div class="page-heading">
+          <h2 id="pageTitle">公司收益</h2>
+          <p id="pageSubtitle">数据导入后将在此展示年度收益与万播统计</p>
+        </div>
+        <div class="top-actions">
+          <label class="year-box"><span>年度</span><select id="yearSelect"><option>2026</option><option>2027</option></select></label>
+          <div class="user-chip"><span id="userName">总管理员</span><small id="userRole">全部权限</small></div>
+          <button id="logoutBtn" class="ghost" type="button">退出</button>
+        </div>
+      </header>
+      <section id="content" class="content"></section>
+    </main>
+  </div>
+
+  <div id="toast" class="toast hidden"></div>
+  <script src="vendor/supabase.js?v=2.120.0"></script>
+  <script src="vendor/xlsx.full.min.js?v=0.18.5"></script>
+  <script src="supabase-config.js?v=20261212v57"></script>
+  <script src="app.js?v=20261212v57"></script>
+</body>
+</html>
