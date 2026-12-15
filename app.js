@@ -1928,9 +1928,10 @@ async function renderLeadersData(root, token = state.renderToken) {
   const map = new Map();
   leaderRows.forEach(row => {
     const key = row.employee_name;
-    if (!map.has(key)) map.set(key, {employee_name:key,department:row.department,subgroup:leaderSubgroupByName.get(key)||'部门直属',personal:0,leader:0,total:0});
+    if (!map.has(key)) map.set(key, {employee_name:key,department:row.department,subgroup:leaderSubgroupByName.get(key)||'部门直属',personal:0,mentor:0,leader:0,total:0});
     const item=map.get(key); const amount=Number(row.amount||0);
     if (['制作个人','编剧个人','编剧带教'].includes(row.category)) item.personal += amount;
+    if (['制作带教收入','制作带教扣款'].includes(row.category)) item.mentor += amount;
     if (['制作组长','编剧组长'].includes(row.category)) item.leader += amount;
     item.incentive = incentiveMap.get(`${row.employee_no || row.employee_name}||${row.payroll_month}`) || 0;
     item.total += amount; item.department=item.department||row.department;
@@ -1940,6 +1941,7 @@ async function renderLeadersData(root, token = state.renderToken) {
   <section class="panel"><div class="data-filter-bar"><label class="data-filter"><span class="data-filter-dot"></span><span class="data-filter-label">账期</span><select id="leaderMonth">${months.map(month=>`<option value="${month}" ${month===selectedMonth?'selected':''}>${formatMonthCn(month)}</option>`).join('')}</select></label></div>${baseTable([
     {key:'employee_name',label:'组长',render:r=>employeeNameHtml(r.employee_name,statusMap)},{key:'department',label:'分管部门'},{key:'subgroup',label:'下属小组'},
     {key:'personal',label:'个人绩效',render:r=>`<button class="link-button" data-leader-personal="${escapeHtml(r.employee_name)}">${formatMoney(r.personal)}</button>`},
+    {key:'mentor',label:'带教收入',render:r=>`<button class="link-button" data-leader-mentor="${escapeHtml(r.employee_name)}">${formatMoney(r.mentor)}</button>`},
     {key:'leader',label:'组长绩效',render:r=>`<button class="link-button" data-leader-fee="${escapeHtml(r.employee_name)}">${formatMoney(r.leader)}</button>`},
     {key:'incentive',label:'激励发放',render:r=>formatMoney(r.incentive)},
     {key:'total',label:'合计',render:r=>formatMoney(r.total+r.incentive)}
@@ -1955,9 +1957,18 @@ async function renderLeadersData(root, token = state.renderToken) {
     const exportRows = panel?._matchedRows || summary;
     if (!exportRows.length) return toast('当前筛选没有可导出的数据');
     const workbook = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(workbook, XLSX.utils.json_to_sheet(exportRows.map(r => ({'组长':r.employee_name,'部门':r.department,'个人绩效':r.personal,'组长绩效':r.leader,'激励发放':r.incentive,'合计':r.total+r.incentive}))), '组长绩效');
+    XLSX.utils.book_append_sheet(workbook, XLSX.utils.json_to_sheet(exportRows.map(r => ({'组长':r.employee_name,'部门':r.department,'个人绩效':r.personal,'带教收入':r.mentor,'组长绩效':r.leader,'激励发放':r.incentive,'合计':r.total+r.incentive}))), '组长绩效');
     XLSX.writeFile(workbook, '组长绩效汇总-当前筛选.xlsx');
   };
+  root.querySelectorAll('[data-leader-mentor]').forEach(button => button.onclick = () => {
+    const detailRows = leaderRows.filter(row => row.employee_name === button.dataset.leaderMentor && ['制作带教收入','制作带教扣款'].includes(row.category));
+    openDetailModal(`${button.dataset.leaderMentor} · 带教明细`, detailTable(detailRows, [
+      {key:'payroll_month',label:'账期',render:r=>formatMonthCn(r.payroll_month)},
+      {key:'category',label:'类型'},
+      {key:'target',label:'对象',render:r=>(r.detail&&(r.detail.mentee||r.detail.mentor))||'—'},
+      {key:'amount',label:'金额',render:r=>formatMoney(r.amount)}
+    ]));
+  });
   root.querySelectorAll('[data-leader-personal]').forEach(button => button.onclick = () => {
     const detailRows = leaderRows.filter(row => row.employee_name === button.dataset.leaderPersonal && ['制作个人','编剧个人','编剧带教'].includes(row.category));
     openDetailModal(`${button.dataset.leaderPersonal} · 个人绩效明细`, detailTable(detailRows, projectDetailColumns()));
