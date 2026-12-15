@@ -1605,22 +1605,114 @@ function projectRateAction(row) {
   return `<button class="ghost" data-project-rate-edit="${row.project_id}" data-project-month="${row.bill_month}">修改</button>`;
 }
 
+const PERF_PRODUCTION_CATEGORIES = ['制作个人','制作带教扣款','制作带教收入','制作组长'];
+const PERF_WRITER_CATEGORIES = ['编剧个人','编剧带教','编剧组长'];
+const CHART_COLORS = ['#7c5cbf','#4a90d9','#e8a33d','#2fa8a0','#9aa4b4'];
+function formatMoneyShort(value) {
+  const n = Number(value || 0);
+  if (Math.abs(n) >= 100000000) return `${(n/100000000).toFixed(2)}亿`;
+  if (Math.abs(n) >= 10000) return `${(n/10000).toFixed(1)}万`;
+  return formatMoney(n);
+}
+function donutChart(items, options = {}) {
+  const list = (items || []).filter(item => Number(item.value) > 0);
+  const total = list.reduce((sum, item) => sum + Number(item.value), 0);
+  const R = 52, C = 2 * Math.PI * R;
+  let offset = 0;
+  const segs = list.map((item, index) => {
+    const len = total ? (Number(item.value) / total) * C : 0;
+    const seg = `<circle r="${R}" cx="70" cy="70" fill="none" stroke="${item.color || CHART_COLORS[index % CHART_COLORS.length]}" stroke-width="20" stroke-dasharray="${len.toFixed(2)} ${(C - len).toFixed(2)}" stroke-dashoffset="${(-offset).toFixed(2)}" transform="rotate(-90 70 70)"></circle>`;
+    offset += len;
+    return seg;
+  }).join('');
+  const legend = list.map((item, index) => `<li><span class="pie-dot" style="background:${item.color || CHART_COLORS[index % CHART_COLORS.length]}"></span><span class="pie-name">${escapeHtml(item.label)}</span><b>${formatMoney(item.value)}</b><em>${total ? (Number(item.value)/total*100).toFixed(1) : '0.0'}%</em></li>`).join('');
+  return `<div class="pie-wrap"><svg viewBox="0 0 140 140" class="pie-svg">${segs}<text x="70" y="66" text-anchor="middle" class="pie-center-label">${escapeHtml(options.centerLabel || '合计')}</text><text x="70" y="85" text-anchor="middle" class="pie-center-value">${formatMoneyShort(total)}</text></svg><ul class="pie-legend">${legend || '<li class="muted">暂无数据</li>'}</ul></div>`;
+}
+function companyChartData(ctx, month) {
+  const inMonth = value => !month || String(value || '').slice(0,7) === month;
+  const revenue = ctx.revenue.filter(item => inMonth(item.m)).reduce((sum, item) => sum + item.v, 0);
+  const copyright = ctx.finance.filter(item => inMonth(item.payroll_month)).reduce((sum, item) => sum + Number(item.copyright_deduction || 0), 0);
+  const prodPay = ctx.perf.filter(item => inMonth(item.payroll_month) && PERF_PRODUCTION_CATEGORIES.includes(item.category)).reduce((sum, item) => sum + Number(item.amount || 0), 0);
+  const writerPay = ctx.perf.filter(item => inMonth(item.payroll_month) && PERF_WRITER_CATEGORIES.includes(item.category)).reduce((sum, item) => sum + Number(item.amount || 0), 0);
+  const isWriter = dept => String(dept || '').includes('编剧');
+  const prodIncentive = ctx.incentives.filter(item => inMonth(item.payroll_month) && !isWriter(item.department)).reduce((sum, item) => sum + Number(item.amount || 0), 0);
+  const writerIncentive = ctx.incentives.filter(item => inMonth(item.payroll_month) && isWriter(item.department)).reduce((sum, item) => sum + Number(item.amount || 0), 0);
+  const productionTotal = prodPay + prodIncentive;
+  const writerTotal = writerPay + writerIncentive;
+  const profit = revenue - copyright - productionTotal - writerTotal;
+  const deptIncome = {};
+  ctx.finance.filter(item => inMonth(item.payroll_month)).forEach(item => {
+    const project = ctx.projectMap.get(item.project_id);
+    const dept = project?.department || '未归属';
+    deptIncome[dept] = (deptIncome[dept] || 0) + Number(item.performance_income || 0);
+  });
+  return { revenue, copyright, productionTotal, writerTotal, profit, deptIncome };
+}
+function companyChartsHtml(month, ctx) {
+  const data = companyChartData(ctx, month);
+  const profitSlice = Math.max(0, data.profit);
+  const monthLabel = month ? formatMonthCn(month) : '全年累计';
+  return `<div class="panel-head"><div><h3>收益与绩效分布</h3><p>利润 = 公司总收益 − 版权方分得 − 制作绩效 − 编剧绩效（绩效含激励、带教、组长）</p></div>
+    <label class="data-filter chart-month"><span class="data-filter-dot"></span><span class="data-filter-label">账期</span><select id="companyChartMonth"><option value="">全年累计</option>${ctx.months.map(m => `<option value="${m}" ${m===month?'selected':''}>${formatMonthCn(m)}</option>`).join('')}</select></label></div>
+  <div class="chart-grid">
+    <div class="chart-card">
+      <h4>公司收益构成 <small>${monthLabel}</small></h4>
+      ${donutChart([
+        { label: '制作绩效合计', value: data.productionTotal, color: CHART_COLORS[0] },
+        { label: '编剧绩效合计', value: data.writerTotal, color: CHART_COLORS[1] },
+        { label: '公司留存利润', value: profitSlice, color: CHART_COLORS[2] }
+      ], { centerLabel: '公司总收益' })}
+      <p class="chart-note">总收益 ${formatMoney(data.revenue)}｜版权方分得 ${formatMoney(data.copyright)}${data.profit < 0 ? '｜⚠️ 利润为负' : ''}</p>
+    </div>
+    <div class="chart-card">
+      <h4>三大部门剧目收入占比 <small>${monthLabel}</small></h4>
+      ${donutChart(['内容一部','内容二部','内容三部'].map((dept, i) => ({ label: dept, value: data.deptIncome[dept] || 0, color: CHART_COLORS[i] })), { centerLabel: '剧目收入' })}
+      <p class="chart-note">剧目收入 = 真实账单 − 版权方分得后再乘收入比例</p>
+    </div>
+  </div>`;
+}
 async function renderCompanyData(root, token = state.renderToken) {
   root.innerHTML = loadingPanel();
-  const [natural, nonNatural, small, projects, incomeRates, copyrightSettlements] = await Promise.all([
+  const [natural, nonNatural, small, projects, incomeRates, copyrightSettlements, chartPerf, chartIncentives, chartFinance] = await Promise.all([
     fetchAllRows('natural_flow_bills', '*', { pageSize: 1000 }),
     fetchAllRows('non_natural_flow_bills', '*', { pageSize: 1000 }),
     fetchAllRows('small_channel_bills', '*', { pageSize: 1000 }),
     fetchAllRows('projects', '*', { pageSize: 1000 }),
     fetchAllRows('project_monthly_income_rates', '*', { pageSize: 1000 }),
-    fetchAllRows('copyright_monthly_settlements', 'project_id,payroll_month,deduction_amount', { pageSize: 1000 })
+    fetchAllRows('copyright_monthly_settlements', 'project_id,payroll_month,deduction_amount', { pageSize: 1000 }),
+    fetchAllRows('monthly_performance_results', 'payroll_month,category,amount', { pageSize: 1000 }),
+    fetchAllRows('monthly_incentives', 'payroll_month,amount,department', { pageSize: 1000 }),
+    fetchAllRows('project_month_finance', 'project_id,payroll_month,performance_income,copyright_deduction', { pageSize: 1000 })
   ]);
   if (token !== state.renderToken) return;
   const totalRevenue = total(natural, r => r.total_income) + total(nonNatural, r => r.total_income) + total(small, r => r.tax_amount);
+  const chartMonths = [...new Set([
+    ...natural.map(r => String(r.bill_month || '').slice(0,7)),
+    ...nonNatural.map(r => String(r.bill_month || '').slice(0,7)),
+    ...small.map(r => String(r.payroll_month || '').slice(0,7)),
+    ...chartPerf.map(r => String(r.payroll_month || '').slice(0,7))
+  ].filter(Boolean))].sort().reverse();
   const deptRevenue = department => [...natural, ...nonNatural, ...small]
     .filter(r => r.department === department)
     .reduce((sum, r) => sum + Number(r.total_income ?? r.tax_amount ?? 0), 0);
   const projectMap = new Map(projects.map(p => [p.id,p]));
+  const savedChartMonth = state.companyChartMonth !== undefined
+    ? state.companyChartMonth
+    : (() => { try { return localStorage.getItem('perf-company-chart-month') || ''; } catch { return ''; } })();
+  const chartMonth = chartMonths.includes(savedChartMonth) ? savedChartMonth : '';
+  state.companyChartMonth = chartMonth;
+  const chartCtx = {
+    months: chartMonths,
+    projectMap,
+    revenue: [
+      ...natural.map(r => ({ m: r.bill_month, v: Number(r.total_income || 0) })),
+      ...nonNatural.map(r => ({ m: r.bill_month, v: Number(r.total_income || 0) })),
+      ...small.map(r => ({ m: r.payroll_month, v: Number(r.tax_amount || 0) }))
+    ],
+    perf: chartPerf,
+    incentives: chartIncentives,
+    finance: chartFinance
+  };
   const subgroupOf = projectId => projectMap.get(projectId)?.subgroup || '部门直属';
   const billRows = [...natural, ...nonNatural].map(r => ({ ...r, subgroup: subgroupOf(r.project_id) }));
   const rateMap = new Map(incomeRates.map(r => [`${r.project_id}||${String(r.payroll_month).slice(0,7)}`,r]));
@@ -1664,6 +1756,7 @@ async function renderCompanyData(root, token = state.renderToken) {
       <div class="kpi"><span class="kpi-label">公司总收益</span><b class="kpi-value">${formatMoney(totalRevenue)}</b><small class="kpi-hint">自然流+非自然流+小渠道税后</small></div>
       ${['内容一部','内容二部','内容三部'].map(dept => `<div class="kpi"><span class="kpi-label">${dept}</span><b class="kpi-value">${formatMoney(deptRevenue(dept))}</b><small class="kpi-hint">2026年累计</small></div>`).join('')}
     </div>
+    <section class="panel" id="companyCharts">${companyChartsHtml(chartMonth, chartCtx)}</section>
     <section class="panel"><div class="panel-head"><div><h3>整体 / 部门万播统计</h3><p>固定显示整体和三个内容部，筛选后重新汇总</p></div></div>${companyRpmTableHtml(billRows)}</section>
     <section class="panel"><div class="panel-head"><div><h3>自然流量账单明细</h3><p>完整保留模板字段；逐剧万播使用模板原值</p></div></div>${baseTable(naturalColumns, naturalRows)}</section>
     <section class="panel"><div class="panel-head"><div><h3>非自然流量账单明细</h3><p>全部账期</p></div></div>${baseTable(nonNaturalColumns, nonNaturalRows)}</section>
@@ -1681,6 +1774,18 @@ async function renderCompanyData(root, token = state.renderToken) {
     ], incomeRatioRows, {tableId:'projectIncomeRates',filters:[{key:'q',label:'搜索',type:'search',placeholder:'搜索剧名'},{key:'bill_month',label:'账期',type:'select'},{key:'department',label:'分管部门',type:'select'},{key:'subgroup',label:'下属小组',type:'select'},{key:'content_type',label:'内容类型',type:'select'},{key:'length_type',label:'长短篇',type:'select'}]})}</section>`;
   bindDataFilters(root);
   bindCompanyRpmTable(root, billRows);
+  const bindCompanyCharts = () => {
+    const panel = root.querySelector('#companyCharts');
+    const select = panel && panel.querySelector('#companyChartMonth');
+    if (!select) return;
+    select.onchange = event => {
+      state.companyChartMonth = event.target.value;
+      try { localStorage.setItem('perf-company-chart-month', state.companyChartMonth); } catch {}
+      panel.innerHTML = companyChartsHtml(state.companyChartMonth, chartCtx);
+      bindCompanyCharts();
+    };
+  };
+  bindCompanyCharts();
   root.querySelectorAll('[data-project-rate-edit]').forEach(button=>button.onclick=()=>{state.projectRateDraft=`${button.dataset.projectRateEdit}||${button.dataset.projectMonth}`;renderCompanyData(root);});
   root.querySelectorAll('[data-project-rate-cancel]').forEach(button=>button.onclick=()=>{state.projectRateDraft=null;renderCompanyData(root);});
   root.querySelectorAll('[data-project-rate-save]').forEach(button=>button.onclick=async()=>{const input=root.querySelector('[data-project-rate]');const rate=(Number(input?.value)||0)/100;const{error}=await supabaseClient.rpc('update_project_income_rate_and_recalculate',{p_project_id:button.dataset.projectRateSave,p_month:`${button.dataset.projectMonth}-01`,p_income_rate:rate});if(error)return toast(error.message);clearDataCache('project_monthly_income_rates');clearDataCache('monthly_performance_results');state.projectRateDraft=null;toast('剧目收入比例已保存并重算');await renderCompanyData(root);});

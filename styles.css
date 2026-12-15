@@ -310,3 +310,22 @@ button{cursor:pointer}
 .data-table tbody tr:hover td .fee-hint{color:#7b8698}
 .data-table tbody tr:hover td.cell-copyright-rate{background:#ffedaa !important}
 .incentive-input{width:110px;height:30px;padding:0 8px;border:1px solid #dfe3ec;border-radius:7px;background:#fff;color:#3b3442;text-align:right;font-size:11px}
+
+/* 饼图 */
+.chart-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(330px,1fr));gap:14px;padding:14px}
+.chart-card{border:1px solid var(--line);border-radius:12px;padding:14px 16px;background:#fff}
+.chart-card h4{margin:0 0 12px;font-size:12px;color:var(--ink)}
+.chart-card h4 small{margin-left:6px;color:var(--muted);font-weight:600;font-size:10px}
+.pie-wrap{display:flex;align-items:center;gap:16px;flex-wrap:wrap}
+.pie-svg{width:148px;height:148px;flex:0 0 auto}
+.pie-center-label{fill:#9aa4b4;font-size:9px}
+.pie-center-value{fill:#2f2a35;font-size:13px;font-weight:700}
+.pie-legend{list-style:none;margin:0;padding:0;flex:1 1 170px;min-width:150px}
+.pie-legend li{display:flex;align-items:center;gap:6px;padding:5px 0;font-size:11px;border-bottom:1px dashed #f1edf5}
+.pie-legend li:last-child{border-bottom:0}
+.pie-dot{width:8px;height:8px;border-radius:50%;flex:0 0 auto}
+.pie-name{flex:1 1 auto;color:#5b5261;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pie-legend b{color:var(--ink);font-weight:700}
+.pie-legend em{min-width:46px;text-align:right;font-style:normal;font-size:10px;color:#9aa4b4}
+.chart-note{margin:12px 0 0;font-size:10.5px;color:var(--muted);line-height:1.6}
+.chart-month{margin-left:auto}
