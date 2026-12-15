@@ -1653,49 +1653,28 @@ async function renderCompanyData(root, token = state.renderToken) {
 
 async function renderProjectsData(root, token = state.renderToken) {
   root.innerHTML = loadingPanel('正在读取剧目收入…');
-  const [projects, natural, nonNatural, small, deductions, statusMap] = await Promise.all([
+  const [projects, finance, statusMap] = await Promise.all([
     fetchAllRows('projects', '*', { order: 'launch_at' }),
-    fetchAllRows('natural_flow_bills', 'project_id,bill_month,total_income,douyin_income,hongguo_income,douyin_plays,hongguo_plays', { pageSize: 1000 }),
-    fetchAllRows('non_natural_flow_bills', 'project_id,bill_month,total_income', { pageSize: 1000 }),
-    fetchAllRows('small_channel_bills', 'project_id,payroll_month,tax_amount', { pageSize: 1000 }),
-    fetchAllRows('monthly_performance_results', 'project_id,payroll_month,category,detail', { eq: { category: '制作个人' }, pageSize: 1000 }),
+    fetchAllRows('project_month_finance', '*', { pageSize: 1000 }),
     loadEmployeeStatusMap()
   ]);
   if (token !== state.renderToken) return;
-  const billMap = new Map();
-  const keyOf = (projectId, month) => `${projectId}||${month}`;
-  natural.forEach(row => { const month=String(row.bill_month).slice(0,7), item=billMap.get(keyOf(row.project_id,month))||{income:0,dy:0,hg:0,dyp:0,hgp:0,small:0}; item.income+=Number(row.total_income);item.dy+=Number(row.douyin_income);item.hg+=Number(row.hongguo_income);item.dyp+=Number(row.douyin_plays);item.hgp+=Number(row.hongguo_plays);billMap.set(keyOf(row.project_id,month),item); });
-  nonNatural.forEach(row => { const month=String(row.bill_month).slice(0,7), item=billMap.get(keyOf(row.project_id,month))||{income:0,dy:0,hg:0,dyp:0,hgp:0,small:0};item.income+=Number(row.total_income);billMap.set(keyOf(row.project_id,month),item); });
-  small.forEach(row => { if(!row.project_id)return; const month=String(row.payroll_month).slice(0,7), item=billMap.get(keyOf(row.project_id,month))||{income:0,dy:0,hg:0,dyp:0,hgp:0,small:0};item.income+=Number(row.tax_amount);item.small+=Number(row.tax_amount);billMap.set(keyOf(row.project_id,month),item); });
-  const calcMap = new Map();
-  const monthsWithResult = new Set();
-  deductions.forEach(row => {
-    const month = String(row.payroll_month).slice(0,7);
-    monthsWithResult.add(month);
-    if (!row.project_id) return;
-    const key = keyOf(row.project_id, month);
-    if (calcMap.has(key)) return;
-    const d = row.detail || {};
-    calcMap.set(key, {
-      performance_income: Number(d.projectIncome || 0),
-      copyright_deduction: Number(d.copyrightDeduction || 0),
-      dyp: Number(d.douyinPlays || 0),
-      hgp: Number(d.hongguoPlays || 0)
+  const projectMap = new Map(projects.map(item => [item.id, item]));
+  const rows = finance
+    .filter(item => projectMap.has(item.project_id) && Number(item.bill_income || 0) !== 0)
+    .map(item => {
+      const project = projectMap.get(item.project_id);
+      return {
+        ...project,
+        bill_month: String(item.payroll_month).slice(0,7),
+        bill_income: Number(item.bill_income || 0),
+        copyright_deduction: Number(item.copyright_deduction || 0),
+        income_rate: Number(item.income_rate ?? 0.5),
+        performance_income: Number(item.performance_income || 0),
+        dyp: Number(item.douyin_plays || 0),
+        hgp: Number(item.hongguo_plays || 0)
+      };
     });
-  });
-  const allMonths = [...new Set([...billMap.keys()].map(key=>key.split('||')[1]))].sort().reverse();
-  const rows = projects.flatMap(project => allMonths.map(month => {
-    const key=keyOf(project.id,month), bill=billMap.get(key); if(!bill) return null;
-    const calc=calcMap.get(key);
-    const fallbackRate=Number(project.income_rate ?? 0.5);
-    const performanceIncome=calc
-      ? calc.performance_income
-      : (monthsWithResult.has(month) ? 0 : Math.max(bill.income,0)*fallbackRate);
-    return {...project,bill_month:month,bill_income:bill.income,small_income:bill.small,
-      copyright_deduction:calc?calc.copyright_deduction:0,
-      performance_income:performanceIncome,
-      dy:bill.dy,hg:bill.hg,dyp:calc?calc.dyp:bill.dyp,hgp:calc?calc.hgp:bill.hgp};
-  }).filter(Boolean));
   root.innerHTML = `<section class="hero"><div><span class="eyebrow-tag">共 ${rows.length} 条剧目月度收入</span><h3>剧目收入</h3><p>展示员工绩效口径的剧目收入，包含全部单制作与多人合作剧目。</p></div></section>
   <section class="panel">${baseTable([
     {key:'bill_month',label:'账期',render:r=>formatMonthCn(r.bill_month)},{key:'title',label:'剧名'},{key:'department',label:'分管部门'},{key:'subgroup',label:'下属小组'},{key:'length_type',label:'长短篇'},{key:'content_type',label:'内容类型'},
@@ -1706,7 +1685,6 @@ async function renderProjectsData(root, token = state.renderToken) {
   ], rows)}</section>`;
   bindDataFilters(root);
 }
-
 async function loadMonthlyResults() {
   return fetchAllRows('monthly_performance_results', '*', { pageSize: 1000 });
 }
