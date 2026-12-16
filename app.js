@@ -1230,13 +1230,22 @@ function detailTable(rows, columns) {
 }
 function projectDetailColumns() {
   return [
-    {key:'project_title',label:'项目',render:r=>escapeHtml(r.project_title||'制作带教调整')},
+    {key:'project_title',label:'项目 / 带教对象',render:performanceProjectLabel},
     {key:'category',label:'绩效类型',render:r=>`<span class="data-tag purple">${escapeHtml(r.category)}</span>`},
     {key:'project_income',label:'剧目收入',render:r=>formatMoney(r.detail?.projectIncome ?? r.detail?.performanceIncome ?? 0)},
     {key:'amount',label:'个人分得',render:r=>formatMoney(r.amount)},
     {key:'douyin_plays',label:'抖音当月播放',render:r=>formatNumber(r.detail?.douyinPlays ?? 0)},
     {key:'hongguo_plays',label:'红果当月播放',render:r=>formatNumber(r.detail?.hongguoPlays ?? 0)}
   ];
+}
+
+function performanceProjectLabel(row) {
+  if (row.category === '制作带教收入' && row.detail?.mentee) return `徒弟：${escapeHtml(row.detail.mentee)}`;
+  if (row.category === '制作带教扣款' && row.detail?.mentor) return `师傅：${escapeHtml(row.detail.mentor)}`;
+  return escapeHtml(row.project_title||'制作带教调整');
+}
+function detailRowsByAmountDesc(rows) {
+  return [...rows].sort((a,b) => Number(b.amount || 0) - Number(a.amount || 0));
 }
 
 function sortFilteredRows(panel, key, direction) {
@@ -1724,7 +1733,7 @@ async function renderPerformanceData(root, kind, token = state.renderToken) {
   ], incentiveRows, {tableId:isProduction?'productionIncentives':'writerIncentives'})}</section>
   <section class="panel"><div class="panel-head"><div><h3>项目绩效明细</h3><p>共 ${detail.length} 条</p></div></div>${baseTable([
     {key:'payroll_month',label:'账期',render:r=>formatMonthCn(r.payroll_month)},{key:'employee_name',label:'员工',render:r=>employeeNameHtml(r.employee_name,state.statuses,r.employee_no)},{key:'category',label:'类型',render:r=>`<span class="data-tag purple">${escapeHtml(r.category)}</span>`},
-    {key:'project_title',label:'项目',render:r=>escapeHtml(r.project_title||'制作带教调整')},{key:'amount',label:'金额',render:r=>formatMoney(r.amount)}
+    {key:'project_title',label:'项目 / 带教对象',render:performanceProjectLabel},{key:'amount',label:'金额',render:r=>formatMoney(r.amount)}
   ], detail)}</section>`;
   bindDataFilters(root);
   root.querySelector('[data-export-performance]').onclick = () => exportPayroll(
@@ -1924,7 +1933,7 @@ async function renderLeadersData(root, token = state.renderToken) {
       '组长绩效':r.leader, '激励发放':r.incentive, '合计':r.total})
   );
   root.querySelectorAll('[data-leader-mentor]').forEach(button => button.onclick = () => {
-    const detailRows = leaderRows.filter(row => personKey(row) === button.dataset.personKey && leaderBuckets.mentor.includes(row.category));
+    const detailRows = detailRowsByAmountDesc(leaderRows.filter(row => personKey(row) === button.dataset.personKey && leaderBuckets.mentor.includes(row.category)));
     openDetailModal(`${button.dataset.leaderMentor} · 带教明细`, detailTable(detailRows, [
       {key:'payroll_month',label:'账期',render:r=>formatMonthCn(r.payroll_month)},
       {key:'category',label:'类型'},
@@ -1933,11 +1942,11 @@ async function renderLeadersData(root, token = state.renderToken) {
     ]));
   });
   root.querySelectorAll('[data-leader-personal]').forEach(button => button.onclick = () => {
-    const detailRows = leaderRows.filter(row => personKey(row) === button.dataset.personKey && leaderBuckets.personal.includes(row.category));
+    const detailRows = detailRowsByAmountDesc(leaderRows.filter(row => personKey(row) === button.dataset.personKey && leaderBuckets.personal.includes(row.category)));
     openDetailModal(`${button.dataset.leaderPersonal} · 个人绩效明细`, detailTable(detailRows, projectDetailColumns()));
   });
   root.querySelectorAll('[data-leader-fee]').forEach(button => button.onclick = () => {
-    const detailRows = leaderRows.filter(row => personKey(row) === button.dataset.personKey && leaderBuckets.leader.includes(row.category));
+    const detailRows = detailRowsByAmountDesc(leaderRows.filter(row => personKey(row) === button.dataset.personKey && leaderBuckets.leader.includes(row.category)));
     openDetailModal(`${button.dataset.leaderFee} · 组长绩效明细`, detailTable(detailRows, projectDetailColumns()));
   });
 }
