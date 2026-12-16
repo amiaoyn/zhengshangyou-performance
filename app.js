@@ -1606,7 +1606,7 @@ async function renderProjectsData(root, token = state.renderToken) {
         hgp: Number(item.hongguo_plays || 0)
       };
     });
-  root.innerHTML = `<section class="hero"><div><span class="eyebrow-tag">共 ${rows.length} 条剧目月度收入</span><h3>剧目收入</h3><p>展示员工绩效口径的剧目收入，包含全部单制作与多人合作剧目。</p></div></section>
+  root.innerHTML = `<section class="hero"><div><span class="eyebrow-tag">共 ${rows.length} 条剧目月度收入</span><h3>剧目收入</h3><p>展示剧目收入，包含全部单制作与多人合作剧目。</p></div></section>
   <section class="panel">${baseTable([
     {key:'bill_month',label:'账期',render:r=>formatMonthCn(r.bill_month)},{key:'title',label:'剧名'},{key:'department',label:'分管部门'},{key:'subgroup',label:'下属小组'},{key:'length_type',label:'长短篇'},{key:'content_type',label:'内容类型'},
     {key:'production_is_collaboration',label:'制作方式',render:r=>`<span class="data-tag ${r.production_is_collaboration?'purple':'sky'}">${r.production_is_collaboration?'多人合作':'单制作'}</span>`},
