@@ -1253,7 +1253,7 @@ function sortFilteredRows(panel, key, direction) {
   });
   ordered.forEach(row => tbody.appendChild(row));
 }
-function bindDataFilters(root) {
+function bindDataFilters(root, searchFields = {}) {
   root.querySelectorAll('.filtered-table').forEach(panel => {
     const rows = [...panel.querySelectorAll('.filterable-row')].map(tr => {
       try { return { element: tr, row: JSON.parse(decodeURIComponent(tr.dataset.row)) }; } catch { return { element: tr, row: {} }; }
@@ -1274,7 +1274,12 @@ function bindDataFilters(root) {
       const q = panel.querySelector('[data-filter-q]')?.value.trim().toLowerCase() || '';
       const selects = [...panel.querySelectorAll('[data-filter-key]')].map(select => [select.dataset.filterKey, select.value]);
       const matched = rows.filter(({ row }) => {
-        if (q && !JSON.stringify(row).toLowerCase().includes(q)) return false;
+        if (q) {
+          const fields = searchFields[tableId];
+          const found = fields ? fields.some(key => String(row[key] ?? '').toLowerCase().includes(q))
+            : JSON.stringify(row).toLowerCase().includes(q);
+          if (!found) return false;
+        }
         return selects.every(([key,value]) => !value || filterValues(row,key).includes(value));
       });
       panel._matchedRows = matched.map(item => item.row);
@@ -1656,6 +1661,26 @@ function buildIncentiveMap(incentives) {
   });
   return map;
 }
+// _matchedRows is the sorted, filtered list before pagination. Never fall back to the unfiltered data.
+function matchedTableRows(panel) {
+  return Array.isArray(panel?._matchedRows) ? panel._matchedRows : [];
+}
+function exportPayroll(root, tableId, sheetName, toRecord) {
+  const rows = matchedTableRows(root.querySelector(`[data-table-id="${tableId}"]`));
+  if (!rows.length) return toast('当前筛选没有可导出的数据');
+  const months = [...new Set(rows.map(row => row.payroll_month.slice(0, 7)))].sort();
+  const period = months.map(formatMonthCn).join('、');
+  const records = rows.map(toRecord);
+  const sheet = XLSX.utils.json_to_sheet(records);
+  sheet['!cols'] = Object.keys(records[0]).map(key => ({ wch: ['姓名','组长','下属小组'].includes(key) ? 24 : 18 }));
+  sheet['!autofilter'] = { ref: sheet['!ref'] };
+  for (const cell of Object.values(sheet)) {
+    if (cell.t === 'n') cell.z = '#,##0.00';
+  }
+  const workbook = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(workbook, sheet, sheetName);
+  XLSX.writeFile(workbook, `${sheetName}汇总-${period}.xlsx`);
+}
 async function renderPerformanceData(root, kind, token = state.renderToken) {
   root.innerHTML = loadingPanel();
   const [allRows, statusMap, incentives, employeeGroups] = await Promise.all([loadMonthlyResults(), loadEmployeeStatusMap(), fetchAllRows('monthly_incentives', '*', { pageSize: 1000 }), fetchAllRows('employees', 'employee_no,name,subgroup', { pageSize: 1000 })]);
@@ -1702,18 +1727,12 @@ async function renderPerformanceData(root, kind, token = state.renderToken) {
     {key:'project_title',label:'项目',render:r=>escapeHtml(r.project_title||'制作带教调整')},{key:'amount',label:'金额',render:r=>formatMoney(r.amount)}
   ], detail)}</section>`;
   bindDataFilters(root);
-  root.querySelector('[data-export-performance]').onclick = () => {
-    const tableId = isProduction ? 'productionPeopleSummary' : 'writerPeopleSummary';
-    const panel = root.querySelector(`[data-table-id="${tableId}"]`);
-    const exportRows = panel._matchedRows || [...panel.querySelectorAll('.filterable-row:not(.hidden)')].map(tr => JSON.parse(decodeURIComponent(tr.dataset.row)));
-    const rows = exportRows.map(item => ({
-      '账期': formatMonthCn(item.payroll_month), '工号': item.employee_no || '', '姓名': nameLabel(item.employee_name,item.employee_no), '部门': item.department || '', '绩效分成': item.performance_amount, '带教收入': item.mentor_amount, '激励发放': item.incentive_amount, '总计': item.total
-    }));
-    if (!rows.length) return toast('当前筛选没有可导出的数据');
-    const workbook = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(workbook, XLSX.utils.json_to_sheet(rows), isProduction ? '制作绩效' : '编剧绩效');
-    XLSX.writeFile(workbook, `${isProduction ? '制作绩效' : '编剧绩效'}汇总-当前筛选.xlsx`);
-  };
+  root.querySelector('[data-export-performance]').onclick = () => exportPayroll(
+    root, isProduction ? 'productionPeopleSummary' : 'writerPeopleSummary', isProduction ? '制作绩效' : '编剧绩效',
+    r => ({'账期':formatMonthCn(r.payroll_month), '工号':String(r.employee_no || ''), '姓名':nameLabel(r.employee_name,r.employee_no),
+      '分管部门':r.department || '', '下属小组':r.subgroup, '绩效分成':r.performance_amount,
+      '带教收入':r.mentor_amount, '激励发放':r.incentive_amount, '总计':r.total})
+  );
   root.querySelectorAll('[data-incentive-save]').forEach(button => button.onclick = async () => {
     if (!canWrite('can_edit_incentives')) return;
     const key = button.dataset.incentiveSave;
@@ -1871,17 +1890,19 @@ async function renderLeadersData(root, token = state.renderToken) {
     const key = personKey(row);
     if (!map.has(key)) map.set(key, {
       employee_no: row.employee_no, employee_name: row.employee_name, department: row.department,
-      subgroup: leaderSubgroups.get(key) || '部门直属', personal: 0, mentor: 0, leader: 0, total: 0,
+      payroll_month: selectedMonth, subgroup: leaderSubgroups.get(key) || '部门直属', personal: 0, mentor: 0, leader: 0,
       incentive: incentiveMap.get(`${row.employee_no || row.employee_name}||${row.payroll_month}`) || 0
     });
     const item = map.get(key);
     const bucket = Object.keys(leaderBuckets).find(k => leaderBuckets[k].includes(row.category));
     if (!bucket) return;
     item[bucket] += Number(row.amount || 0);
-    item.total += Number(row.amount || 0);
     if (bucket === 'leader') item.department = row.department;
   });
-  const summary=[...map.values()].sort((a,b)=>b.total-a.total);
+  // Use the same inclusive total for default order, column sorting, display and export.
+  const summary = [...map.values()].map(r => ({
+    ...r, total: Number((r.personal + r.mentor + r.leader + r.incentive).toFixed(2))
+  })).sort((a,b) => b.total - a.total);
   root.innerHTML = `<section class="hero"><div><span class="eyebrow-tag">${formatMonthCn(selectedMonth)}</span><h3>组长绩效汇总</h3><p>个人绩效、带教绩效、组长绩效与激励分列汇总，点击金额查看明细。</p></div><div class="hero-actions"><button class="primary" data-export-leaders>导出当前筛选</button></div></section>
   <section class="panel"><div class="data-filter-bar"><label class="data-filter"><span class="data-filter-dot"></span><span class="data-filter-label">账期</span><select id="leaderMonth">${months.map(month=>`<option value="${month}" ${month===selectedMonth?'selected':''}>${formatMonthCn(month)}</option>`).join('')}</select></label></div>${baseTable([
     {key:'employee_name',label:'组长',render:r=>employeeNameHtml(r.employee_name,statusMap,r.employee_no)},{key:'department',label:'分管部门'},{key:'subgroup',label:'下属小组'},
@@ -1889,7 +1910,7 @@ async function renderLeadersData(root, token = state.renderToken) {
     {key:'mentor',label:'带教绩效',render:r=>`<button class="link-button" data-leader-mentor="${escapeHtml(r.employee_name)}" data-person-key="${escapeHtml(personKey(r))}">${formatMoney(r.mentor)}</button>`},
     {key:'leader',label:'组长绩效',render:r=>`<button class="link-button" data-leader-fee="${escapeHtml(r.employee_name)}" data-person-key="${escapeHtml(personKey(r))}">${formatMoney(r.leader)}</button>`},
     {key:'incentive',label:'激励发放',render:r=>formatMoney(r.incentive)},
-    {key:'total',label:'合计',render:r=>formatMoney(r.total+r.incentive)}
+    {key:'total',label:'合计',render:r=>formatMoney(r.total)}
   ], summary, {tableId:'leaderSummary', filters: [
     { key:'q', label:'搜索', type:'search', placeholder:'搜索组长' },
     { key:'department', label:'分管部门', type:'select' },
@@ -1897,14 +1918,11 @@ async function renderLeadersData(root, token = state.renderToken) {
   ] })}</section>`;
   bindDataFilters(root);
   root.querySelector('#leaderMonth').onchange = event => { state.leaderMonth = event.target.value; try { localStorage.setItem('perf-leader-month', state.leaderMonth); } catch {} renderLeadersData(root); };
-  root.querySelector('[data-export-leaders]').onclick = () => {
-    const panel = root.querySelector('[data-table-id="leaderSummary"]');
-    const exportRows = panel?._matchedRows || summary;
-    if (!exportRows.length) return toast('当前筛选没有可导出的数据');
-    const workbook = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(workbook, XLSX.utils.json_to_sheet(exportRows.map(r => ({'组长':nameLabel(r.employee_name,r.employee_no),'部门':r.department,'个人绩效':r.personal,'带教绩效':r.mentor,'组长绩效':r.leader,'激励发放':r.incentive,'合计':r.total+r.incentive}))), '组长绩效');
-    XLSX.writeFile(workbook, '组长绩效汇总-当前筛选.xlsx');
-  };
+  root.querySelector('[data-export-leaders]').onclick = () => exportPayroll(root, 'leaderSummary', '组长绩效',
+    r => ({'账期':formatMonthCn(r.payroll_month), '组长':nameLabel(r.employee_name,r.employee_no),
+      '分管部门':r.department || '', '下属小组':r.subgroup, '个人绩效':r.personal, '带教绩效':r.mentor,
+      '组长绩效':r.leader, '激励发放':r.incentive, '合计':r.total})
+  );
   root.querySelectorAll('[data-leader-mentor]').forEach(button => button.onclick = () => {
     const detailRows = leaderRows.filter(row => personKey(row) === button.dataset.personKey && leaderBuckets.mentor.includes(row.category));
     openDetailModal(`${button.dataset.leaderMentor} · 带教明细`, detailTable(detailRows, [
@@ -1945,39 +1963,55 @@ function copyrightActionCell(contract) {
   if (state.copyrightDraft === key) return `<div class="row-actions"><button class="ghost" data-copyright-cancel>取消</button><button class="primary" data-copyright-save="${contract.id}" data-month="${String(contract.payroll_month||'').slice(0,7)}">确定</button></div>`;
   return `<button class="ghost" data-copyright-edit="${contract.id}" data-month="${String(contract.payroll_month||'').slice(0,7)}">修改</button>`;
 }
-const FAKE_BILL_HEADERS = ['作品信息','合同信息','番茄系免费收入','番茄系付费收入','番茄海外收入','抖音原生免费收入','抖音原生付费收入','抖音全域投放托管收入','分销平台收入','拉新收入','专项激励','独立活动','平台调整收入','抖音原生退款','当月总消费金额','备注'];
+const BILL_HEADERS = ['作品信息','合同信息','番茄系免费收入','番茄系付费收入','番茄海外收入','抖音原生免费收入','抖音原生付费收入','抖音全域投放托管收入','分销平台收入','拉新收入','专项激励','独立活动','平台调整收入','抖音原生退款','当月总消费金额','备注'];
 function invoiceSheet(header, rows) {
   const ws = XLSX.utils.aoa_to_sheet([header, ...rows]);
-  ws['!cols'] = header.map(label => ({ wch: label === '作品信息' ? 34 : (label === '合同信息' || label === '备注' ? 14 : 18) }));
+  ws['!cols'] = header.map(label => ({ wch: label === '备注' ? 62 : (label === '作品信息' ? 42 : Math.max(18, label.length * 2 + 2)) }));
   return ws;
 }
-async function exportFakeBills(contracts, month) {
-  if (!month || !inYear(month)) return toast('请先选择本年度的具体账期');
-  const monthKey = String(month || '').slice(0, 7);
-  if (!/^\d{4}-\d{2}$/.test(monthKey)) { toast('请先选择要导出的账期'); return; }
-  const [yy, mm] = monthKey.split('-').map(Number);
-  const startDate = `${monthKey}-01`;
-  const nextDate = new Date(Date.UTC(yy, mm, 1)).toISOString().slice(0, 10);
-  const natural = await fetchAllRows('natural_flow_bills', '*', { gte: { bill_month: startDate }, lt: { bill_month: nextDate }, pageSize: 1000 });
-  const rateByProject = new Map(contracts.filter(item => item.project_id).map(item => [`${item.project_id}||${String(item.payroll_month || '').slice(0,7)}`, Number(item.external_douyin_percentage ?? 1)]));
-  const num = value => Number(value || 0);
-  const naturalRows = natural.map(row => {
-    const rate = rateByProject.get(`${row.project_id}||${String(row.bill_month || '').slice(0,7)}`) ?? 1;
-    const scaled = key => num(row[key]) * rate;
-    return [
-      row.title || '', row.copyright_party || '',
-      scaled('fanqie_free'), scaled('fanqie_paid'), scaled('fanqie_overseas'),
-      scaled('douyin_native_free'), scaled('douyin_native_paid'), scaled('managed_revenue'),
-      scaled('distribution_revenue'), scaled('acquisition_revenue'), scaled('incentive_revenue'),
-      0, scaled('platform_adjustment'), scaled('refund'), scaled('total_income'), ''
-    ];
-  });
+function exportCopyrightReview(panel, natural) {
+  if (!canRead('copyright')) return;
+  const month = panel?.querySelector('[data-filter-key="payroll_month"]')?.value;
+  if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month) || !inYear(month)) return toast('请先选择本年度的具体账期');
+  const matches = matchedTableRows(panel);
+  if (!matches.length) return toast('当前筛选没有可导出的数据');
+
+  // Use the same snapshot as the table. Keep the selected order, with each natural-flow line exactly once.
+  const selected = new Map();
+  for (const contract of matches) {
+    if (!contract.project_id || contract.payroll_month !== month) return toast('剧目或账期未匹配，请重新筛选后导出');
+    const previous = selected.get(contract.project_id);
+    if (previous && (previous.platform !== contract.platform || previous.external_douyin_percentage !== contract.external_douyin_percentage)) {
+      return toast('同一剧目的版权方或比例有冲突，请核对后导出');
+    }
+    selected.set(contract.project_id, contract);
+  }
+  const bills = groupBy(natural.filter(row => selected.has(row.project_id) && row.bill_month.slice(0,7) === month), row => row.project_id);
+  const records = [];
+  const period = formatMonthCn(month);
+  for (const [id, contract] of selected) {
+    for (const row of bills.get(id) || []) {
+      const party = cleanText(row.copyright_party);
+      if (party && party !== contract.platform) return toast(`${contract.project_title} 的账单与合同版权方不一致，请核对后导出`);
+      const rate = contract.external_douyin_percentage;
+      const amount = key => Number(row[key] || 0) * rate;
+      records.push([
+        row.title || contract.project_title, contract.platform,
+        amount('fanqie_free'), amount('fanqie_paid'), amount('fanqie_overseas'),
+        amount('douyin_native_free'), amount('douyin_native_paid'), amount('managed_revenue'),
+        amount('distribution_revenue'), amount('acquisition_revenue'), amount('incentive_revenue'),
+        0, amount('platform_adjustment'), amount('refund'), amount('total_income'),
+        `${period} · 各收入按 ${formatPct(rate)} 折算核对，非平台原始账单`
+      ]);
+    }
+  }
+  if (!records.length) return toast('当前筛选没有可导出的自然流明细');
   const workbook = XLSX.utils.book_new();
-  XLSX.utils.book_append_sheet(workbook, invoiceSheet(FAKE_BILL_HEADERS, naturalRows), '自然流量');
-  XLSX.utils.book_append_sheet(workbook, invoiceSheet(FAKE_BILL_HEADERS, []), '非自然流量');
-  XLSX.writeFile(workbook, `${monthKey}-假账单.xlsx`);
-  if (!naturalRows.length) toast(`${monthKey} 没有自然流账单数据，已导出表头模板`);
-  else toast(`已导出 ${monthKey} 假账单：自然流 ${naturalRows.length} 条；非自然流量固定空白`);
+  const headers = BILL_HEADERS.map((label, i) => i >= 2 && i <= 14 ? `${label}（折算）` : label);
+  XLSX.utils.book_append_sheet(workbook, invoiceSheet(headers, records), '自然流量');
+  XLSX.utils.book_append_sheet(workbook, invoiceSheet(BILL_HEADERS, []), '非自然流量');
+  XLSX.writeFile(workbook, `版权折算核对表-${period}.xlsx`);
+  toast(`已导出${period}自然流核对明细 ${records.length} 条，非自然流量仅保留表头`);
 }
 async function renderCopyrightData(root, token = state.renderToken) {
   root.innerHTML = loadingPanel();
@@ -1985,8 +2019,12 @@ async function renderCopyrightData(root, token = state.renderToken) {
     fetchAllRows('copyright_contracts', '*', { pageSize: 1000, history: true }),
     fetchAllRows('copyright_monthly_settlements', '*', { pageSize: 1000, history: true }),
     fetchAllRows('audit_issues', 'title,issue_type,detail,status', { eq: { status: '待核对', issue_type: '版权项目未匹配剧目主表' }, pageSize: 1000 }),
-    fetchAllRows('projects', 'id,title,copyright_party,department,content_type', { pageSize: 1000, history: true }),
-    fetchAllRows('natural_flow_bills', 'project_id,bill_month,total_income,douyin_income,hongguo_income,douyin_plays,hongguo_plays,douyin_rpm,hongguo_rpm', { pageSize: 1000, history: true }),
+    fetchAllRows('projects', 'id,title,copyright_party,department,subgroup,content_type', { pageSize: 1000, history: true }),
+    fetchAllRows('natural_flow_bills', [
+      'project_id,bill_month,title,copyright_party,total_income,douyin_income,hongguo_income,douyin_plays,hongguo_plays,douyin_rpm,hongguo_rpm',
+      'fanqie_free,fanqie_paid,fanqie_overseas,douyin_native_free,douyin_native_paid,managed_revenue',
+      'distribution_revenue,acquisition_revenue,incentive_revenue,platform_adjustment,refund'
+    ].join(','), { pageSize: 1000, history: true }),
     fetchAllRows('non_natural_flow_bills', 'project_id,bill_month,total_income', { pageSize: 1000, history: true }),
     fetchAllRows('small_channel_bills', 'project_id,payroll_month,tax_amount', { pageSize: 1000, history: true }),
     fetchAllRows('copyright_monthly_rates', '*', { pageSize: 1000, history: true })
@@ -2043,25 +2081,27 @@ async function renderCopyrightData(root, token = state.renderToken) {
       const splitBase=Math.max(cumOutside-fee,0)-Math.max(outsideBefore-fee,0);
       const payable=splitBase*royalty;
       cumPayable+=payable;
-      built.push({...contract,payroll_month:month,platform:contract.platform||project?.copyright_party||'—',subgroup:project?.subgroup,manual_locked:!!override.id||!!contract.manual_locked,external_douyin_percentage:rate,royalty_rate:royalty,one_time_license_fee:fee,real_income:bill.natural+bill.nonNatural+bill.small,fake_income:bill.natural*rate+bill.nonNatural,douyin_rpm:bill.dyRpm,hongguo_rpm:bill.hgRpm,outside_cumulative:cumOutside,copyright_payable:payable,payable_cumulative:cumPayable,below_license_fee:belowLicenseFee});
+      built.push({...contract, payroll_month:month, project_title:contract.project_title||project?.title,
+        platform:contract.platform||project?.copyright_party||'—', department:contract.department||project?.department,
+        subgroup:project?.subgroup||(project?'部门直属':'—'), manual_locked:!!override.id||!!contract.manual_locked,external_douyin_percentage:rate,royalty_rate:royalty,one_time_license_fee:fee,real_income:bill.natural+bill.nonNatural+bill.small,fake_income:bill.natural*rate+bill.nonNatural,douyin_rpm:bill.dyRpm,hongguo_rpm:bill.hgRpm,outside_cumulative:cumOutside,copyright_payable:payable,payable_cumulative:cumPayable,below_license_fee:belowLicenseFee});
     });
     contractRows.push(...built.filter(r=>inYear(r.payroll_month)).reverse());
   });
-  root.innerHTML = `<section class="hero"><div><span class="eyebrow-tag">版权合同 ${contracts.length} 条</span><h3>版权比例与结算</h3><p>按账期查看真实收入、假账单收入和版权方分得；选择哪个月就显示哪个月。</p></div><div class="hero-actions"><button class="primary" id="exportFakeBills">导出当前账期假账单</button></div></section>
+  root.innerHTML = `<section class="hero"><div><span class="eyebrow-tag">版权合同 ${contracts.length} 条</span><h3>版权比例与结算</h3><p>选择具体账期后，按当前筛选导出自然流折算核对明细。</p></div><div class="hero-actions"><button class="primary" id="exportCopyrightReview">导出当前筛选核对表</button></div></section>
   <section class="panel"><div class="panel-head"><div><h3>版权比例手工调整</h3><p>点修改后输入，确定后锁定；小渠道收入不计入版权分成</p></div></div>${baseTable([
     {key:'payroll_month',label:'账期',render:r=>formatMonthCn(r.payroll_month)},{key:'project_title',label:'剧名'},{key:'platform',label:'版权方'},{key:'department',label:'分管部门'},{key:'subgroup',label:'下属小组'},
     {key:'real_income',label:'真实收入',render:r=>formatMoney(r.real_income)},{key:'douyin_rpm',label:'抖音万播',render:r=>Number(r.douyin_rpm||0).toFixed(2)},{key:'hongguo_rpm',label:'红果万播',render:r=>Number(r.hongguo_rpm||0).toFixed(2)},
     {key:'one_time_license_fee',label:'一次性授权费',render:r=>canWrite('can_edit_copyright')?copyrightEditorCell(r,'one_time_license_fee'):formatMoney(r.one_time_license_fee)},
     {key:'royalty_rate',label:'版权分成比例',render:r=>canWrite('can_edit_copyright')?copyrightEditorCell(r,'royalty_rate'):formatPct(r.royalty_rate??0,2)},
     {key:'external_douyin_percentage',label:'对外抖音账单%',className:'cell-copyright-rate',render:r=>canWrite('can_edit_copyright')?copyrightEditorCell(r,'external_douyin_percentage'):formatPct(r.external_douyin_percentage??1,2)},
-    {key:'fake_income',label:'假账单收入',render:r=>formatMoney(r.fake_income)},{key:'copyright_payable',label:'版权方分得',className:'cell-copyright-rate',render:r=>`${formatMoney(r.copyright_payable)}${r.below_license_fee?'<span class="fee-hint">未超保底</span>':''}`},
+    {key:'fake_income',label:'折算后收入',render:r=>formatMoney(r.fake_income)},{key:'copyright_payable',label:'版权方分得',className:'cell-copyright-rate',render:r=>`${formatMoney(r.copyright_payable)}${r.below_license_fee?'<span class="fee-hint">未超保底</span>':''}`},
     {key:'outside_cumulative',label:'累计对外收入',render:r=>formatMoney(r.outside_cumulative)},{key:'payable_cumulative',label:'累积版权方分得',render:r=>formatMoney(r.payable_cumulative)},
     {key:'actions',label:'操作',render:r=>copyrightActionCell(r)}
-  ], contractRows, { tableId:'copyrightRates', filters:[{key:'q',label:'搜索',type:'search',placeholder:'搜索剧名或版权方'},{key:'payroll_month',label:'账期',type:'select'},{key:'department',label:'分管部门',type:'select'},{key:'subgroup',label:'下属小组',type:'select'},{key:'platform',label:'版权方',type:'select'}] })}</section>
+  ], contractRows, { tableId:'copyrightRates', filters:[{key:'q',label:'搜索',type:'search',placeholder:'搜索剧名、原小说或版权方'},{key:'payroll_month',label:'账期',type:'select'},{key:'department',label:'分管部门',type:'select'},{key:'subgroup',label:'下属小组',type:'select'},{key:'platform',label:'版权方',type:'select'}] })}</section>
   <section class="panel"><div class="panel-head"><div><h3>版权核对项</h3><p>当前 ${audits.length} 条</p></div></div>${baseTable([{key:'title',label:'对象'},{key:'issue_type',label:'类型'},{key:'detail',label:'说明'}],audits)}</section>`;
-  bindDataFilters(root);
-  const selectedExportMonth=()=>state.filterState.copyrightRates?.payroll_month||'';
-  root.querySelector('#exportFakeBills').onclick=()=>exportFakeBills(contractRows,selectedExportMonth());
+  bindDataFilters(root, { copyrightRates: ['project_title', 'novel_title', 'platform'] });
+  const panel = root.querySelector('[data-table-id="copyrightRates"]');
+  root.querySelector('#exportCopyrightReview').onclick = () => exportCopyrightReview(panel, natural);
   if (!canWrite('can_edit_copyright')) return;
   root.querySelectorAll('[data-copyright-edit]').forEach(button=>button.onclick=()=>{state.copyrightDraft=`${button.dataset.copyrightEdit}||${button.dataset.month||''}`;renderCopyrightData(root);});
   root.querySelectorAll('[data-copyright-cancel]').forEach(button=>button.onclick=()=>{state.copyrightDraft=null;renderCopyrightData(root);});
