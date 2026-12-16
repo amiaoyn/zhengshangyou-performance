@@ -1972,10 +1972,14 @@ function copyrightActionCell(contract) {
   if (state.copyrightDraft === key) return `<div class="row-actions"><button class="ghost" data-copyright-cancel>取消</button><button class="primary" data-copyright-save="${contract.id}" data-month="${String(contract.payroll_month||'').slice(0,7)}">确定</button></div>`;
   return `<button class="ghost" data-copyright-edit="${contract.id}" data-month="${String(contract.payroll_month||'').slice(0,7)}">修改</button>`;
 }
-const BILL_HEADERS = ['作品信息','合同信息','番茄系免费收入','番茄系付费收入','番茄海外收入','抖音原生免费收入','抖音原生付费收入','抖音全域投放托管收入','分销平台收入','拉新收入','专项激励','独立活动','平台调整收入','抖音原生退款','当月总消费金额','备注'];
+const BILL_HEADERS = ['作品信息','合同信息','番茄系免费收入','番茄系付费收入','番茄海外收入','抖音原生免费收入','抖音原生付费收入','抖音全域投放托管收入','分销平台收入','拉新收入','专项激励','独立活动','平台调整收入','抖音原生退款','当月总消费金额'];
 function invoiceSheet(header, rows) {
+  if (!header.length) return XLSX.utils.aoa_to_sheet([]);
   const ws = XLSX.utils.aoa_to_sheet([header, ...rows]);
-  ws['!cols'] = header.map(label => ({ wch: label === '备注' ? 62 : (label === '作品信息' ? 42 : Math.max(18, label.length * 2 + 2)) }));
+  ws['!cols'] = header.map(label => ({ wch: label === '作品信息' ? 42 : Math.max(18, label.length * 2 + 2) }));
+  for (const cell of Object.values(ws)) {
+    if (cell.t === 'n') cell.z = '#,##0.00';
+  }
   return ws;
 }
 function exportCopyrightReview(panel, natural) {
@@ -2002,25 +2006,28 @@ function exportCopyrightReview(panel, natural) {
     for (const row of bills.get(id) || []) {
       const party = cleanText(row.copyright_party);
       if (party && party !== contract.platform) return toast(`${contract.project_title} 的账单与合同版权方不一致，请核对后导出`);
-      const rate = contract.external_douyin_percentage;
-      const amount = key => Number(row[key] || 0) * rate;
-      records.push([
-        row.title || contract.project_title, contract.platform,
-        amount('fanqie_free'), amount('fanqie_paid'), amount('fanqie_overseas'),
-        amount('douyin_native_free'), amount('douyin_native_paid'), amount('managed_revenue'),
-        amount('distribution_revenue'), amount('acquisition_revenue'), amount('incentive_revenue'),
-        0, amount('platform_adjustment'), amount('refund'), amount('total_income'),
-        `${period} · 各收入按 ${formatPct(rate)} 折算核对，非平台原始账单`
-      ]);
+      const rate = Number(contract.external_douyin_percentage);
+      const cents = value => {
+        const number = Number(value || 0);
+        return Math.sign(number) * Math.round((Math.abs(number) + Number.EPSILON) * 100);
+      };
+      const amountCents = key => cents(Number(row[key] || 0) * rate);
+      const amounts = [
+        amountCents('fanqie_free'), amountCents('fanqie_paid'), amountCents('fanqie_overseas'),
+        amountCents('douyin_native_free'), amountCents('douyin_native_paid'), amountCents('managed_revenue'),
+        amountCents('distribution_revenue'), amountCents('acquisition_revenue'), amountCents('incentive_revenue'),
+        0, amountCents('platform_adjustment'), amountCents('refund')
+      ];
+      const totalCents = amounts.reduce((sum, value) => sum + value, 0);
+      records.push([row.title || contract.project_title, contract.platform, ...amounts.map(value => value / 100), totalCents / 100]);
     }
   }
   if (!records.length) return toast('当前筛选没有可导出的自然流明细');
   const workbook = XLSX.utils.book_new();
-  const headers = BILL_HEADERS.map((label, i) => i >= 2 && i <= 14 ? `${label}（折算）` : label);
-  XLSX.utils.book_append_sheet(workbook, invoiceSheet(headers, records), '自然流量');
-  XLSX.utils.book_append_sheet(workbook, invoiceSheet(BILL_HEADERS, []), '非自然流量');
-  XLSX.writeFile(workbook, `版权折算核对表-${period}.xlsx`);
-  toast(`已导出${period}自然流核对明细 ${records.length} 条，非自然流量仅保留表头`);
+  XLSX.utils.book_append_sheet(workbook, invoiceSheet(BILL_HEADERS, records), '自然流量');
+  XLSX.utils.book_append_sheet(workbook, invoiceSheet([], []), '非自然流量');
+  XLSX.writeFile(workbook, `版权核对表-${period}.xlsx`);
+  toast(`已导出${period}自然流核对明细 ${records.length} 条`);
 }
 async function renderCopyrightData(root, token = state.renderToken) {
   root.innerHTML = loadingPanel();
@@ -2096,14 +2103,14 @@ async function renderCopyrightData(root, token = state.renderToken) {
     });
     contractRows.push(...built.filter(r=>inYear(r.payroll_month)).reverse());
   });
-  root.innerHTML = `<section class="hero"><div><span class="eyebrow-tag">版权合同 ${contracts.length} 条</span><h3>版权比例与结算</h3><p>选择具体账期后，按当前筛选导出自然流折算核对明细。</p></div><div class="hero-actions"><button class="primary" id="exportCopyrightReview">导出当前筛选核对表</button></div></section>
+  root.innerHTML = `<section class="hero"><div><span class="eyebrow-tag">版权合同 ${contracts.length} 条</span><h3>版权比例与结算</h3><p>选择具体账期后，按当前筛选导出自然流核对明细。</p></div><div class="hero-actions"><button class="primary" id="exportCopyrightReview">导出当前筛选核对表</button></div></section>
   <section class="panel"><div class="panel-head"><div><h3>版权比例手工调整</h3><p>点修改后输入，确定后锁定；小渠道收入不计入版权分成</p></div></div>${baseTable([
     {key:'payroll_month',label:'账期',render:r=>formatMonthCn(r.payroll_month)},{key:'project_title',label:'剧名'},{key:'platform',label:'版权方'},{key:'department',label:'分管部门'},{key:'subgroup',label:'下属小组'},
     {key:'real_income',label:'真实收入',render:r=>formatMoney(r.real_income)},{key:'douyin_rpm',label:'抖音万播',render:r=>Number(r.douyin_rpm||0).toFixed(2)},{key:'hongguo_rpm',label:'红果万播',render:r=>Number(r.hongguo_rpm||0).toFixed(2)},
     {key:'one_time_license_fee',label:'一次性授权费',render:r=>canWrite('can_edit_copyright')?copyrightEditorCell(r,'one_time_license_fee'):formatMoney(r.one_time_license_fee)},
     {key:'royalty_rate',label:'版权分成比例',render:r=>canWrite('can_edit_copyright')?copyrightEditorCell(r,'royalty_rate'):formatPct(r.royalty_rate??0,2)},
     {key:'external_douyin_percentage',label:'对外抖音账单%',className:'cell-copyright-rate',render:r=>canWrite('can_edit_copyright')?copyrightEditorCell(r,'external_douyin_percentage'):formatPct(r.external_douyin_percentage??1,2)},
-    {key:'fake_income',label:'折算后收入',render:r=>formatMoney(r.fake_income)},{key:'copyright_payable',label:'版权方分得',className:'cell-copyright-rate',render:r=>`${formatMoney(r.copyright_payable)}${r.below_license_fee?'<span class="fee-hint">未超保底</span>':''}`},
+    {key:'fake_income',label:'调整后收入',render:r=>formatMoney(r.fake_income)},{key:'copyright_payable',label:'版权方分得',className:'cell-copyright-rate',render:r=>`${formatMoney(r.copyright_payable)}${r.below_license_fee?'<span class="fee-hint">未超保底</span>':''}`},
     {key:'outside_cumulative',label:'累计对外收入',render:r=>formatMoney(r.outside_cumulative)},{key:'payable_cumulative',label:'累积版权方分得',render:r=>formatMoney(r.payable_cumulative)},
     {key:'actions',label:'操作',render:r=>copyrightActionCell(r)}
   ], contractRows, { tableId:'copyrightRates', filters:[{key:'q',label:'搜索',type:'search',placeholder:'搜索剧名、原小说或版权方'},{key:'payroll_month',label:'账期',type:'select'},{key:'department',label:'分管部门',type:'select'},{key:'subgroup',label:'下属小组',type:'select'},{key:'platform',label:'版权方',type:'select'}] })}</section>
